@@ -9,7 +9,7 @@
 [![Course](https://img.shields.io/badge/Course-Programming%20in%20Java%20(25CSE0202)-blueviolet)](docs/VIVA_PREPARATION.md)
 
 > **NextStep** is an enterprise-grade, console-based campus placement automation system built using pure Java SE, JDBC, and MySQL.  
-> Developed as part of the Semester 3 **Programming in Java (25CSE0202)** curriculum for Continuous Assessment (CA-3).
+> Developed as part of the Semester 3 **Programming in Java (25CSE0202)** curriculum for Continuous Assessment (CA-4).
 
 ---
 
@@ -365,7 +365,6 @@ Option 8 in the Demo Data Manager (`Reset Demonstration Data Only`) cleans up de
 
 NextStep is validated by **297 automated functional tests across 7 test runners**, complemented by **30 automated visual inspection and responsiveness checks**:
 
-```text
 ========================================================================================
                       NEXTSTEP AUTOMATED TEST VERIFICATION SUITE
 ========================================================================================
@@ -383,7 +382,7 @@ Total Automated Functional Tests     100% Database-Verified Success Rate       2
 ────────────────────────────────────────────────────────────────────────────────────────
 VisualInspectionVerifier             All 10 pages, 30 screens <= 64 columns     30      PASS
 ========================================================================================
-```
+
 
 ### Running All Test Suites Sequentially
 
