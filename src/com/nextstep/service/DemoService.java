@@ -15,12 +15,16 @@ import com.nextstep.model.Role;
 import com.nextstep.model.Student;
 import com.nextstep.model.User;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileReader;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -524,7 +528,7 @@ public class DemoService {
             if (companies.isEmpty() || jobs.isEmpty() || missingEvents) {
                 File sampleFile = new File("database/sample_data.sql");
                 if (sampleFile.exists()) {
-                    DatabaseConnection.executeSqlScript(conn, "database/sample_data.sql");
+                    executeSqlScript(conn, "database/sample_data.sql");
                     createdCompanies = companyDAO.findAllCompanies().size();
                     createdJobs = jobDAO.findAllJobs().size();
                 }
@@ -990,5 +994,25 @@ public class DemoService {
         public int getApplicationsDeleted() { return applicationsDeleted; }
         public int getUsersDeleted() { return usersDeleted; }
         public String getMessage() { return message; }
+    }
+
+    private static void executeSqlScript(Connection conn, String scriptPath) throws IOException, SQLException {
+        try (BufferedReader reader = new BufferedReader(new FileReader(scriptPath));
+             Statement stmt = conn.createStatement()) {
+            StringBuilder sql = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) {
+                String trimmed = line.trim();
+                if (trimmed.isEmpty() || trimmed.startsWith("--") || trimmed.startsWith("/*")) {
+                    continue;
+                }
+                sql.append(line).append("\n");
+                if (trimmed.endsWith(";")) {
+                    String query = sql.toString().trim();
+                    stmt.execute(query.substring(0, query.length() - 1));
+                    sql.setLength(0);
+                }
+            }
+        }
     }
 }

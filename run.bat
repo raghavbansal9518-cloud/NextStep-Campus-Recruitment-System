@@ -42,26 +42,7 @@ if not exist "lib\mysql-connector-j-8.4.0.jar" (
     exit /b 1
 )
 
-:: 4. Check Database Configuration in config/db.properties
-if not exist "config\db.properties" (
-    echo [WARNING] Database configuration 'config\db.properties' not found!
-    if exist "config\db.properties.example" (
-        echo Creating 'config\db.properties' from example template...
-        copy "config\db.properties.example" "config\db.properties" >nul
-        echo 'config\db.properties' has been created.
-        echo Please edit 'config\db.properties' with your MySQL root password before running NextStep.
-        echo.
-        pause
-        exit /b 1
-    ) else (
-        echo [ERROR] Neither 'config\db.properties' nor 'config\db.properties.example' was found.
-        echo.
-        pause
-        exit /b 1
-    )
-)
-
-:: 5. Create bin directory if needed
+:: 4. Create bin directory if needed
 if not exist "bin" mkdir "bin"
 
 :: 6. Compile Java Sources
