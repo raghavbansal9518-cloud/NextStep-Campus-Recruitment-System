@@ -54,6 +54,11 @@ public class Main {
     private final EventDAO eventDAO;
     private final EventService eventService;
 
+    // Active authenticated session state across Campus Gateway and Portals
+    private User signedInUser;
+    private Student signedInStudent;
+    private String gatewayNotice;
+
     public static String formatFormFieldRow(String label, String value, boolean isPassword) {
         return formatFormFieldRow(label, value, isPassword, false);
     }
@@ -89,6 +94,55 @@ public class Main {
         return "  " + ConsoleTheme.label(rowLabel) + ConsoleTheme.cyan(box);
     }
 
+    /**
+     * Prints a framed 62-column card row ("  | <56 chars> |") using safe plain-text padding
+     * before applying ANSI styles so column alignment remains exact across all terminals.
+     */
+    private static void printCardRow(String content, String borderTone, String textTone) {
+        String plain = content == null ? "" : content;
+        if (plain.length() > 56) {
+            plain = plain.substring(0, 53) + "...";
+        }
+        String padded = String.format("%-56s", plain);
+        String pipe = "green".equals(borderTone) ? ConsoleTheme.green("|") : ConsoleTheme.cyan("|");
+        String styledText = switch (textTone) {
+            case "green" -> ConsoleTheme.green(padded);
+            case "warn" -> ConsoleTheme.warn(padded);
+            case "cyan" -> ConsoleTheme.cyan(padded);
+            case "dim" -> ConsoleTheme.dim(padded);
+            case "label" -> ConsoleTheme.label(padded);
+            default -> ConsoleTheme.text(padded);
+        };
+        System.out.println("  " + pipe + " " + styledText + " " + pipe);
+    }
+
+    private static void printCardTopBottom(String borderTone) {
+        String bar = "+----------------------------------------------------------+";
+        System.out.println("  " + ("green".equals(borderTone) ? ConsoleTheme.green(bar) : ConsoleTheme.cyan(bar)));
+    }
+
+    /**
+     * Prints a clean color-coded console menu item keeping total line width <= 60 columns.
+     */
+    private static void printMenuOption(String key, String label, String badge, String keyTone) {
+        String keyTag = "[" + key + "]";
+        String styledKey = switch (keyTone) {
+            case "warn" -> ConsoleTheme.warn(keyTag);
+            case "cyan" -> ConsoleTheme.cyan(keyTag);
+            case "green" -> ConsoleTheme.green(keyTag);
+            case "dim" -> ConsoleTheme.dim(keyTag);
+            default -> ConsoleTheme.label(keyTag);
+        };
+        if (badge == null || badge.isEmpty()) {
+            System.out.println("    " + styledKey + " " + ConsoleTheme.text(label));
+            return;
+        }
+        int targetWidth = Math.max(10, 54 - keyTag.length() - badge.length());
+        String trimmed = label.length() > targetWidth ? label.substring(0, targetWidth - 3) + "..." : label;
+        String padded = String.format("%-" + targetWidth + "s", trimmed);
+        System.out.println("    " + styledKey + " " + ConsoleTheme.text(padded) + " " + ConsoleTheme.dim(badge));
+    }
+
     public Main() {
         this(new AuthService(), new RecruitmentService(), new JobDAO(),
              new StudentDAO(), new ApplicationDAO(), new CompanyDAO(), new UserDAO());
@@ -115,6 +169,28 @@ public class Main {
 
     public DemoService getDemoService() {
         return demoService;
+    }
+
+    public boolean isSignedIn() {
+        return signedInUser != null;
+    }
+
+    public User getSignedInUser() {
+        return signedInUser;
+    }
+
+    public Student getSignedInStudent() {
+        return signedInStudent;
+    }
+
+    public void setSignedInSession(User user, Student student) {
+        this.signedInUser = user;
+        this.signedInStudent = student;
+    }
+
+    public void signOut() {
+        this.signedInUser = null;
+        this.signedInStudent = null;
     }
 
     public static void main(String[] args) {
@@ -168,15 +244,47 @@ public class Main {
                 case 2 -> handlePlacementOfficerWorkflow(scanner);
                 case 3 -> showCampusRecruitmentStatistics(scanner);
                 case 4 -> handleDemoManagerWorkflow(scanner);
+                case 5 -> showActiveProfileFromGateway(scanner);
+                case 6 -> {
+                    if (isSignedIn()) {
+                        String who = getSessionDisplayName();
+                        signOut();
+                        gatewayNotice = ConsoleTheme.success("  [SUCCESS] Signed out from " + who + ". Session closed.");
+                    }
+                }
                 case 0 -> {
                     System.out.println("\nThank you for using NextStep. Goodbye!");
                     inApp = false;
                 }
                 default -> {
-                    System.out.println(ConsoleTheme.warn("[WARN] Invalid choice. Please enter 0, 1, 2, or 3."));
+                    System.out.println(ConsoleTheme.warn("[WARN] Invalid choice. Please enter a valid menu option."));
                     System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
                 }
             }
+        }
+    }
+
+    private String getSessionDisplayName() {
+        if (signedInStudent != null && signedInStudent.getFullName() != null && !signedInStudent.getFullName().isBlank()) {
+            return signedInStudent.getFullName().trim();
+        }
+        if (signedInUser != null && signedInUser.getUsername() != null) {
+            return signedInUser.getUsername().trim();
+        }
+        return "User";
+    }
+
+    private void showActiveProfileFromGateway(Scanner scanner) {
+        if (!isSignedIn()) {
+            gatewayNotice = ConsoleTheme.warn("  [INFO] Please sign in first to view your profile.");
+            return;
+        }
+        if (signedInUser.getRole() == Role.STUDENT && signedInStudent != null) {
+            showStudentProfilePage(scanner, signedInStudent, signedInUser);
+        } else if (signedInUser.getRole() == Role.PLACEMENT_OFFICER) {
+            showOfficerProfilePage(scanner, signedInUser);
+        } else {
+            gatewayNotice = ConsoleTheme.warn("  [WARN] Profile details are unavailable for current session.");
         }
     }
 
@@ -188,7 +296,7 @@ public class Main {
      * Displays Page 1 — Welcome & Unified Campus Gateway and dispatches chosen role/metrics.
      * 
      * @param scanner active Scanner
-     * @return int chosen option (1 for Student, 2 for Officer, 3 for Stats, 4 for Demo Mode, 0 for Exit)
+     * @return int chosen option (1 Student, 2 Officer, 3 Stats, 4 Demo, 5 Profile, 6 Sign Out, 0 Exit)
      */
     public int showWelcomeGateway(Scanner scanner) {
         clearConsole();
@@ -210,10 +318,19 @@ public class Main {
                 return 3;
             } else if ("4".equals(input) || "D".equalsIgnoreCase(input) || "DEMO".equalsIgnoreCase(input)) {
                 return 4;
+            } else if (isSignedIn() && ("5".equals(input) || "P".equalsIgnoreCase(input) || "PROFILE".equalsIgnoreCase(input))) {
+                return 5;
+            } else if (isSignedIn() && ("6".equals(input) || "S".equalsIgnoreCase(input)
+                    || "SIGNOUT".equalsIgnoreCase(input) || "LOGOUT".equalsIgnoreCase(input))) {
+                return 6;
             } else if ("0".equals(input)) {
                 return 0;
             } else {
-                System.out.println(ConsoleTheme.warn("[WARN] Invalid choice. Please enter 0, 1, 2, or 3. (Or 4 for Demonstration Mode)"));
+                if (isSignedIn()) {
+                    System.out.println(ConsoleTheme.warn("[WARN] Invalid choice. Enter 0-4, 5 (Profile), or 6 (Sign Out)."));
+                } else {
+                    System.out.println(ConsoleTheme.warn("[WARN] Invalid choice. Please enter 0, 1, 2, or 3. (4 = Demo)"));
+                }
                 System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
             }
         }
@@ -245,21 +362,51 @@ public class Main {
             }
         } catch (Exception ignored) {}
         System.out.println();
-        System.out.println(ConsoleTheme.dim(String.format(Locale.US,
-                "  Active Drives: %-2d | Candidates: %-2d | Apps: %-2d | Avg: %.1f LPA",
-                openJobs, registeredStudents, totalApplications, avgCtc)));
-        System.out.println(ConsoleTheme.dim("  System Status:  [ONLINE]   |   Academic Year:     2025-2026"));
+        printCardTopBottom("cyan");
+        String row1 = String.format(Locale.US,
+                "Drives: %-2d Open | Students: %-3d | Apps: %-3d | Avg: %4.1fL",
+                openJobs, registeredStudents, totalApplications, avgCtc);
+        String row2 = "Status: [ONLINE]           | Academic Year: 2025-2026";
+        printCardRow(row1, "cyan", "text");
+        printCardRow(row2, "cyan", "dim");
+        printCardTopBottom("cyan");
+
+        if (isSignedIn()) {
+            String roleBadge = signedInUser.getRole() == Role.STUDENT ? "STUDENT" : "OFFICER";
+            String nameDisplay = getSessionDisplayName();
+            if (nameDisplay.length() > 22) {
+                nameDisplay = nameDisplay.substring(0, 19) + "...";
+            }
+            System.out.println();
+            printCardTopBottom("green");
+            printCardRow("Signed In As : " + nameDisplay + " (" + roleBadge + ")", "green", "green");
+            printCardTopBottom("green");
+        }
+        if (gatewayNotice != null && !gatewayNotice.isBlank()) {
+            System.out.println(gatewayNotice);
+            gatewayNotice = null;
+        }
         System.out.println();
-        System.out.println(ConsoleTheme.cyan("  +----------------------------------------------------------+"));
-        System.out.println(ConsoleTheme.cyan("  |") + ConsoleTheme.text("                    SELECT YOUR PORTAL                    ") + ConsoleTheme.cyan("|"));
-        System.out.println(ConsoleTheme.cyan("  +----------------------------------------------------------+"));
+        printCardTopBottom("cyan");
+        System.out.println(ConsoleTheme.cyan("  |") + ConsoleTheme.header("                    SELECT YOUR PORTAL                    ") + ConsoleTheme.cyan("|"));
+        printCardTopBottom("cyan");
         System.out.println();
-        System.out.println(ConsoleTheme.text("    [1] Student Portal"));
-        System.out.println(ConsoleTheme.text("    [2] Placement Officer Portal"));
-        System.out.println(ConsoleTheme.text("    [3] View Campus Recruitment Statistics"));
-        System.out.println(ConsoleTheme.text("    [4] Demonstration Mode & Scenario Setup"));
+        String studentLabel = (isSignedIn() && signedInUser.getRole() == Role.STUDENT)
+                ? "Student Portal (Active Session)"
+                : "Student Portal";
+        String officerLabel = (isSignedIn() && signedInUser.getRole() == Role.PLACEMENT_OFFICER)
+                ? "Placement Officer Portal (Active Session)"
+                : "Placement Officer Portal";
+        printMenuOption("1", studentLabel, null, isSignedIn() && signedInUser.getRole() == Role.STUDENT ? "green" : "label");
+        printMenuOption("2", officerLabel, null, isSignedIn() && signedInUser.getRole() == Role.PLACEMENT_OFFICER ? "green" : "label");
+        printMenuOption("3", "View Campus Recruitment Statistics", null, "label");
+        printMenuOption("4", "Demonstration Mode & Scenario Setup", "[D]", "cyan");
+        if (isSignedIn()) {
+            printMenuOption("5", "View My Profile (My Account & Details)", "[P]", "cyan");
+            printMenuOption("6", "Sign Out", "[S]", "warn");
+        }
         System.out.println();
-        System.out.println(ConsoleTheme.text("    [0] Exit System"));
+        printMenuOption("0", "Exit System", null, "dim");
         System.out.println();
         System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
     }
@@ -275,28 +422,50 @@ public class Main {
         System.out.println(ConsoleTheme.border("================================================================"));
         try {
             long openJobs = recruitmentService.countOpenJobs();
+            double avgCtc = recruitmentService.getAverageCtcLpa();
+            int registeredStudents = (studentDAO != null) ? studentDAO.countStudents() : 0;
+            int openEvents = 0;
+            try {
+                if (eventService != null) {
+                    openEvents = eventService.getOpenEvents().size();
+                }
+            } catch (Exception ignored) {}
             List<Company> companies = companyDAO.findAllCompanies();
             List<String> distinctHiring = recruitmentService.getDistinctHiringCompanies();
-            System.out.println(ConsoleTheme.label("  Registered Partner Companies : ") + companies.size());
-            System.out.println(ConsoleTheme.label("  Active Recruitment Drives    : ") + openJobs);
-            System.out.println(ConsoleTheme.label("  Hiring Partners              : ") + String.join(", ", distinctHiring));
+            System.out.println();
+            printCardTopBottom("cyan");
+            printCardRow(String.format("Registered Students  : %-4d | Partner Companies : %-4d", registeredStudents, companies.size()), "cyan", "text");
+            printCardRow(String.format("Active Job Drives    : %-4d | Skill Workshops   : %-4d", openJobs, openEvents), "cyan", "text");
+            printCardRow(String.format(Locale.US, "Average Offered CTC  : %.2f LPA", avgCtc), "cyan", "green");
+            printCardTopBottom("cyan");
+
+            String partnersText = distinctHiring.isEmpty() ? "None yet" : String.join(", ", distinctHiring);
+            for (String line : wrapText("Hiring Partners: " + partnersText, 60)) {
+                System.out.println(ConsoleTheme.dim("  " + line));
+            }
             System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
             List<Application> allApps = applicationDAO.findAllApplications();
             Map<ApplicationStatus, Long> summary = allApps.stream()
                     .collect(Collectors.groupingBy(Application::getStatus, Collectors.counting()));
-            System.out.println(ConsoleTheme.text("  Application Pipeline Breakdown (groupingBy):"));
+            long totalApps = allApps.size();
+            System.out.println(ConsoleTheme.cyan("  Application Pipeline Breakdown (Total: " + totalApps + ")"));
             for (ApplicationStatus status : ApplicationStatus.values()) {
                 long count = summary.getOrDefault(status, 0L);
-                System.out.printf("    %-15s : %d%n", status.name(), count);
+                String bar = ConsoleTheme.progressBar(count, Math.max(1, totalApps), 12);
+                String row = String.format("    %-12s : %-3d  %s", status.name(), count, bar);
+                if (status == ApplicationStatus.SHORTLISTED || status == ApplicationStatus.SELECTED) {
+                    System.out.println(ConsoleTheme.green(row));
+                } else if (status == ApplicationStatus.REJECTED) {
+                    System.out.println(ConsoleTheme.red(row));
+                } else {
+                    System.out.println(ConsoleTheme.cyan(row));
+                }
             }
             System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
         } catch (Exception e) {
             System.out.println(ConsoleTheme.warn("  Statistics temporarily unavailable: " + e.getMessage()));
         }
-        System.out.print(ConsoleTheme.dim("\nPress ENTER to return to Gateway... "));
-        if (scanner.hasNextLine()) {
-            scanner.nextLine();
-        }
+        pauseForEnter(scanner);
     }
 
     /**
@@ -1014,10 +1183,7 @@ public class Main {
     private void pauseForEnter(Scanner scanner) {
         System.out.print(ConsoleTheme.dim("\nPress ENTER to continue... "));
         if (scanner.hasNextLine()) {
-            String l = scanner.nextLine();
-            if (System.console() == null) {
-                System.out.println(l);
-            }
+            readConsoleLine(scanner);
         }
     }
 
@@ -1076,6 +1242,67 @@ public class Main {
             System.out.println(ConsoleTheme.header("                    NEXTSTEP | STUDENT PORTAL"));
             System.out.println(ConsoleTheme.header("                           STUDENT MENU"));
             System.out.println(ConsoleTheme.border("================================================================"));
+
+            if (isSignedIn() && signedInUser.getRole() == Role.STUDENT && signedInStudent != null) {
+                System.out.println();
+                printCardTopBottom("green");
+                printCardRow("Signed In As : " + safeValue(signedInStudent.getFullName()) + " (" + safeValue(signedInStudent.getStudentId()) + ")", "green", "green");
+                printCardTopBottom("green");
+                System.out.println();
+                printMenuOption("1", "Open Student Dashboard (Placement Hub)", null, "label");
+                printMenuOption("2", "View My Profile (Account & Academic)", "[P]", "cyan");
+                printMenuOption("3", "Sign Out", "[S]", "warn");
+                System.out.println();
+                printMenuOption("0", "Back to Gateway", null, "dim");
+                System.out.println();
+                System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+
+                int choice = readInt(scanner, "Enter your choice: ");
+                switch (choice) {
+                    case 1 -> {
+                        studentPortal(scanner, signedInStudent, signedInUser);
+                        inStudentMenu = false; // Returns to Gateway whether signed out or keeping session
+                    }
+                    case 2 -> showStudentProfilePage(scanner, signedInStudent, signedInUser);
+                    case 3 -> {
+                        signOut();
+                        gatewayNotice = ConsoleTheme.success("  [SUCCESS] Signed out from Student Portal.");
+                        System.out.println(ConsoleTheme.success("\n[SUCCESS] You have been signed out."));
+                        pauseForEnter(scanner);
+                    }
+                    case 0 -> inStudentMenu = false;
+                    default -> {
+                        System.out.println(ConsoleTheme.warn("[WARN] Invalid option. Please enter 0, 1, 2, or 3."));
+                        pauseForEnter(scanner);
+                    }
+                }
+                continue;
+            }
+
+            if (isSignedIn() && signedInUser.getRole() != Role.STUDENT) {
+                System.out.println(ConsoleTheme.warn("  [INFO] Currently signed in as Placement Officer ("
+                        + safeValue(signedInUser.getUsername()) + ")."));
+                System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+                System.out.println();
+                System.out.println(ConsoleTheme.text("    [1] Sign Out & Switch to Student Portal"));
+                System.out.println(ConsoleTheme.text("    [0] Back to Gateway"));
+                System.out.println();
+                System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+
+                int choice = readInt(scanner, "Enter your choice: ");
+                if (choice == 1) {
+                    signOut();
+                    System.out.println(ConsoleTheme.success("\n[SUCCESS] Signed out. You can now sign in as a Student."));
+                    pauseForEnter(scanner);
+                } else if (choice == 0) {
+                    inStudentMenu = false;
+                } else {
+                    System.out.println(ConsoleTheme.warn("[WARN] Invalid option. Please enter 1 or 0."));
+                    pauseForEnter(scanner);
+                }
+                continue;
+            }
+
             System.out.println();
             if (PresentationConfig.isStudentRegistrationVisible()) {
                 System.out.println(ConsoleTheme.text("    [1] Student Sign Up"));
@@ -1098,22 +1325,28 @@ public class Main {
                     case 2 -> {
                         boolean signedIn = showStudentSignIn(scanner);
                         if (signedIn) {
-                            inStudentMenu = false; // Sign out returns to Gateway (Page 1)
+                            inStudentMenu = false; // Returns to Gateway (Page 1)
                         }
                     }
                     case 0 -> inStudentMenu = false;
-                    default -> System.out.println("[WARN] Invalid option. Please try again.");
+                    default -> {
+                        System.out.println(ConsoleTheme.warn("[WARN] Invalid option. Please try again."));
+                        pauseForEnter(scanner);
+                    }
                 }
             } else {
                 switch (choice) {
                     case 1 -> {
                         boolean signedIn = showStudentSignIn(scanner);
                         if (signedIn) {
-                            inStudentMenu = false; // Sign out returns to Gateway (Page 1)
+                            inStudentMenu = false; // Returns to Gateway (Page 1)
                         }
                     }
                     case 0 -> inStudentMenu = false;
-                    default -> System.out.println("[WARN] Invalid option. Please try again.");
+                    default -> {
+                        System.out.println(ConsoleTheme.warn("[WARN] Invalid option. Please try again."));
+                        pauseForEnter(scanner);
+                    }
                 }
             }
         }
@@ -1132,6 +1365,67 @@ public class Main {
             System.out.println(ConsoleTheme.header("              NEXTSTEP | PLACEMENT OFFICER PORTAL"));
             System.out.println(ConsoleTheme.header("                      PLACEMENT OFFICER MENU"));
             System.out.println(ConsoleTheme.border("================================================================"));
+
+            if (isSignedIn() && signedInUser.getRole() == Role.PLACEMENT_OFFICER) {
+                System.out.println();
+                printCardTopBottom("green");
+                printCardRow("Signed In As : " + safeValue(signedInUser.getUsername()) + " (Placement Officer)", "green", "green");
+                printCardTopBottom("green");
+                System.out.println();
+                printMenuOption("1", "Open Officer Administration Dashboard", null, "label");
+                printMenuOption("2", "View My Profile (Account & Officer)", "[P]", "cyan");
+                printMenuOption("3", "Sign Out", "[S]", "warn");
+                System.out.println();
+                printMenuOption("0", "Back to Gateway", null, "dim");
+                System.out.println();
+                System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+
+                int choice = readInt(scanner, "Enter your choice: ");
+                switch (choice) {
+                    case 1 -> {
+                        placementOfficerPortal(scanner, signedInUser);
+                        inOfficerMenu = false; // Returns to Gateway whether signed out or keeping session
+                    }
+                    case 2 -> showOfficerProfilePage(scanner, signedInUser);
+                    case 3 -> {
+                        signOut();
+                        gatewayNotice = ConsoleTheme.success("  [SUCCESS] Signed out from Placement Officer Portal.");
+                        System.out.println(ConsoleTheme.success("\n[SUCCESS] You have been signed out."));
+                        pauseForEnter(scanner);
+                    }
+                    case 0 -> inOfficerMenu = false;
+                    default -> {
+                        System.out.println(ConsoleTheme.warn("[WARN] Invalid option. Please enter 0, 1, 2, or 3."));
+                        pauseForEnter(scanner);
+                    }
+                }
+                continue;
+            }
+
+            if (isSignedIn() && signedInUser.getRole() != Role.PLACEMENT_OFFICER) {
+                System.out.println(ConsoleTheme.warn("  [INFO] Currently signed in as Student ("
+                        + getSessionDisplayName() + ")."));
+                System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+                System.out.println();
+                System.out.println(ConsoleTheme.text("    [1] Sign Out & Switch to Placement Officer Portal"));
+                System.out.println(ConsoleTheme.text("    [0] Back to Gateway"));
+                System.out.println();
+                System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+
+                int choice = readInt(scanner, "Enter your choice: ");
+                if (choice == 1) {
+                    signOut();
+                    System.out.println(ConsoleTheme.success("\n[SUCCESS] Signed out. You can now sign in as a Placement Officer."));
+                    pauseForEnter(scanner);
+                } else if (choice == 0) {
+                    inOfficerMenu = false;
+                } else {
+                    System.out.println(ConsoleTheme.warn("[WARN] Invalid option. Please enter 1 or 0."));
+                    pauseForEnter(scanner);
+                }
+                continue;
+            }
+
             System.out.println();
             System.out.println(ConsoleTheme.text("    [1] Officer Sign Up"));
             System.out.println(ConsoleTheme.text("    [2] Officer Sign In"));
@@ -1147,11 +1441,14 @@ public class Main {
                 case 2 -> {
                     boolean loggedIn = handleLogin(scanner, Role.PLACEMENT_OFFICER);
                     if (loggedIn) {
-                        inOfficerMenu = false; // Sign out returns to Gateway (Page 1)
+                        inOfficerMenu = false; // Returns to Gateway (Page 1)
                     }
                 }
                 case 0 -> inOfficerMenu = false;
-                default -> System.out.println("[WARN] Invalid option. Please try again.");
+                default -> {
+                    System.out.println(ConsoleTheme.warn("[WARN] Invalid option. Please try again."));
+                    pauseForEnter(scanner);
+                }
             }
         }
     }
@@ -2052,6 +2349,7 @@ public class Main {
             }
 
             System.out.println("\n[SUCCESS] Login successful! Welcome, " + student.getFullName() + ".");
+            setSignedInSession(user, student);
             studentPortal(scanner, student, user);
             return true;
         } catch (SQLException e) {
@@ -2453,10 +2751,12 @@ public class Main {
                     return false;
                 }
                 System.out.println("\n[SUCCESS] Login successful! Welcome, " + student.getFullName() + ".");
+                setSignedInSession(user, student);
                 studentPortal(scanner, student, user);
                 return true;
             } else if (user.getRole() == Role.PLACEMENT_OFFICER) {
                 System.out.println("\n" + ConsoleTheme.success("[SUCCESS] Login successful! Welcome, " + user.getUsername() + "."));
+                setSignedInSession(user, null);
                 placementOfficerPortal(scanner, user);
                 return true;
             } else {
@@ -2518,26 +2818,29 @@ public class Main {
         int backlogs = (student != null) ? student.getActiveBacklogs() : 0;
         int gradYear = (student != null) ? student.getGraduationYear() : 2026;
         int skillsCount = (student != null && student.getSkills() != null) ? student.getSkills().size() : 0;
-        System.out.printf("  Welcome, %-20s | Student ID: %s%n", studentName, usn);
-        System.out.printf("  Branch : %-21s | CGPA: %.2f (Backlogs: %d)%n", branch, cgpa, backlogs);
-        System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+        printCardTopBottom("cyan");
+        printCardRow(String.format("Welcome, %-20s | USN: %s", studentName, usn), "cyan", "text");
+        printCardRow(String.format(Locale.US, "Branch : %-20s | CGPA: %.2f (Bklg: %d)", branch, cgpa, backlogs), "cyan", "text");
+        printCardRow(String.format("Skills : %-2d Registered       | Batch: %d | [ACTIVE]", skillsCount, gradYear), "cyan", "green");
+        printCardTopBottom("cyan");
         System.out.println();
-        System.out.println(ConsoleTheme.cyan("  +----------------------------------------------------------+"));
-        System.out.println(ConsoleTheme.cyan("  |") + ConsoleTheme.text("                    PLACEMENT WORKFLOW                    ") + ConsoleTheme.cyan("|"));
-        System.out.println(ConsoleTheme.cyan("  +----------------------------------------------------------+"));
+        printCardTopBottom("cyan");
+        System.out.println(ConsoleTheme.cyan("  |") + ConsoleTheme.header("                    PLACEMENT WORKFLOW                    ") + ConsoleTheme.cyan("|"));
+        printCardTopBottom("cyan");
         System.out.println();
         long openJobs = 0;
         try {
             openJobs = recruitmentService.countOpenJobs();
         } catch (Exception ignored) {}
-        System.out.println(ConsoleTheme.text("    [1] View Available Job Drives (" + openJobs + " Active)"));
-        System.out.println(ConsoleTheme.text("    [2] Check Job Eligibility & Skill Match (Instant Evaluation)"));
-        System.out.println(ConsoleTheme.text("    [3] Apply for an Eligible Job Opening"));
-        System.out.println(ConsoleTheme.text("    [4] View My Applications & Status"));
-        System.out.println(ConsoleTheme.text("    [5] My Profile (Account & Academic Details)"));
-        System.out.println(ConsoleTheme.text("    [6] Company Events & Skill Workshops (Open to All)"));
+        printMenuOption("1", "View Available Job Drives (" + openJobs + " Active)", null, "label");
+        printMenuOption("2", "Check Job Eligibility & Skill Match (Instant Eval)", null, "label");
+        printMenuOption("3", "Apply for an Eligible Job Opening", null, "label");
+        printMenuOption("4", "View My Applications & Status", null, "label");
+        printMenuOption("5", "My Profile (Account & Academic Details)", "[P]", "cyan");
+        printMenuOption("6", "Company Events & Skill Workshops (Open to All)", "[E]", "green");
+        printMenuOption("7", "Back to Campus Gateway (Stay Signed In)", "[B]", "dim");
         System.out.println();
-        System.out.println(ConsoleTheme.text("    [0] Sign Out / Lock Session"));
+        printMenuOption("0", "Sign Out", "[S]", "warn");
         System.out.println();
         System.out.println(ConsoleTheme.border("================================================================"));
     }
@@ -2554,31 +2857,54 @@ public class Main {
      * @param user authenticated User account
      */
     public void studentPortal(Scanner scanner, Student student, User user) {
+        if (user != null) {
+            setSignedInSession(user, student);
+        }
+        String portalNotice = null;
         boolean inPortal = true;
         while (inPortal) {
+            clearConsole();
             renderStudentDashboardHeader(student);
+            if (portalNotice != null && !portalNotice.isBlank()) {
+                System.out.println(portalNotice);
+                portalNotice = null;
+            }
             System.out.print(ConsoleTheme.prompt("Enter your choice: "));
             if (!scanner.hasNextLine()) {
                 break;
             }
-            String choice = scanner.nextLine().trim();
-            if (System.console() == null) {
-                System.out.println(choice);
-            }
+            String choice = readConsoleLine(scanner).trim();
             System.out.println(ConsoleTheme.border("================================================================"));
 
             switch (choice.toUpperCase(Locale.ROOT)) {
                 case "1" -> viewAvailableJobsFlow(scanner, student);
                 case "2" -> showEligibilityAndSkillAnalysis(scanner, student);
                 case "3" -> showApplicationConfirmation(scanner, student);
-                case "4" -> viewStudentApplications(student);
-                case "5", "P", "PROFILE" -> showStudentProfilePage(scanner, student, user);
+                case "4" -> {
+                    clearConsole();
+                    viewStudentApplications(student);
+                    pauseForEnter(scanner);
+                }
+                case "5", "P", "PROFILE" -> {
+                    showStudentProfilePage(scanner, student, user);
+                    if (user != null && !isSignedIn()) {
+                        inPortal = false;
+                    }
+                }
                 case "6", "E", "EVENTS" -> studentEventsWorkflow(scanner, student);
-                case "0" -> {
+                case "7", "B", "GATEWAY" -> {
+                    String who = (student != null) ? safeValue(student.getFullName()) : "Student";
+                    if (who.length() > 24) who = who.substring(0, 21) + "...";
+                    gatewayNotice = ConsoleTheme.cyan("  [SESSION] Active: " + who + " (Signed In)");
+                    inPortal = false;
+                }
+                case "0", "S", "SIGNOUT", "LOGOUT" -> {
+                    signOut();
+                    gatewayNotice = ConsoleTheme.success("  [SUCCESS] Signed out from Student Portal.");
                     System.out.println("\nSigning out from Student Portal...");
                     inPortal = false;
                 }
-                default -> System.out.println("[WARN] Invalid option. Please try again.");
+                default -> portalNotice = ConsoleTheme.warn("[WARN] Invalid option. Please try again.");
             }
         }
     }
@@ -2616,6 +2942,7 @@ public class Main {
             printProfileField("Email Address", email);
             printProfileField("Account Role", roleName);
             printProfileField("Member Since", joinedOn);
+            printProfileField("Session Status", isSignedIn() ? "ACTIVE (Signed In)" : "PORTAL SESSION");
             System.out.println();
 
             String usn = safeValue(currentStudent.getStudentId());
@@ -2645,6 +2972,7 @@ public class Main {
             long shortlistedCount = 0;
             long selectedCount = 0;
             long rejectedCount = 0;
+            int registeredEventsCount = 0;
             try {
                 if (recruitmentService != null && currentStudent.getId() > 0) {
                     List<Application> apps = recruitmentService.getStudentApplications(currentStudent.getId());
@@ -2654,37 +2982,90 @@ public class Main {
                     selectedCount = apps.stream().filter(a -> a.getStatus() == ApplicationStatus.SELECTED).count();
                     rejectedCount = apps.stream().filter(a -> a.getStatus() == ApplicationStatus.REJECTED).count();
                 }
+                if (eventService != null && currentStudent.getId() > 0) {
+                    registeredEventsCount = eventService.getStudentRegistrations(currentStudent.getId()).size();
+                }
             } catch (Exception ignored) {}
 
-            System.out.println(ConsoleTheme.cyan("  PLACEMENT ACTIVITY SUMMARY"));
-            System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
-            System.out.printf("  Total Apps: %-3d | Applied: %-3d | Shortlisted: %-3d%n",
-                    totalApps, appliedCount, shortlistedCount);
-            System.out.printf("  Selected  : %-3d | Rejected: %-3d%n",
-                    selectedCount, rejectedCount);
+            System.out.println(ConsoleTheme.cyan("  PLACEMENT & EVENT ACTIVITY SUMMARY"));
+            printCardTopBottom("cyan");
+            printCardRow(String.format("Total Apps: %-3d | Applied: %-3d | Shortlisted: %-3d",
+                    totalApps, appliedCount, shortlistedCount), "cyan", "text");
+            printCardRow(String.format("Selected  : %-3d | Rejected: %-3d | Events: %-3d",
+                    selectedCount, rejectedCount, registeredEventsCount), "cyan", "green");
+            printCardTopBottom("cyan");
 
             System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
-            System.out.println(ConsoleTheme.text("    [1] Update Profile Details"));
-            System.out.println(ConsoleTheme.text("    [0] Back to Student Dashboard"));
+            printMenuOption("1", "Update Profile Details", null, "label");
+            printMenuOption("2", "Change Account Password", null, "cyan");
+            printMenuOption("3", "Sign Out", "[S]", "warn");
+            printMenuOption("0", "Back", null, "dim");
             System.out.println(ConsoleTheme.border("================================================================"));
 
             System.out.print(ConsoleTheme.prompt("Enter your choice: "));
             if (!scanner.hasNextLine()) {
                 return;
             }
-            String choice = scanner.nextLine().trim();
-            if (System.console() == null) {
-                System.out.println(choice);
-            }
+            String choice = readConsoleLine(scanner).trim();
             if ("1".equals(choice)) {
                 editStudentProfileDetails(scanner, currentStudent, currentUser);
+            } else if ("2".equals(choice)) {
+                changePasswordFlow(scanner, currentUser);
+            } else if ("3".equals(choice) || "S".equalsIgnoreCase(choice) || "SIGNOUT".equalsIgnoreCase(choice)) {
+                signOut();
+                gatewayNotice = ConsoleTheme.success("  [SUCCESS] Signed out from Student Portal.");
+                System.out.println(ConsoleTheme.success("\n[SUCCESS] Signed out successfully."));
+                pauseForEnter(scanner);
+                return;
             } else if ("0".equals(choice) || choice.isEmpty()) {
                 return;
             } else {
-                System.out.println(ConsoleTheme.warn("[WARN] Invalid option. Enter 1 to Edit or 0 to Back."));
+                System.out.println(ConsoleTheme.warn("[WARN] Invalid option. Enter 1-3 or 0 to Back."));
                 pauseForEnter(scanner);
             }
         }
+    }
+
+    private void changePasswordFlow(Scanner scanner, User user) {
+        if (user == null || ValidationUtil.isNullOrBlank(user.getUsername())) {
+            System.out.println(ConsoleTheme.red("\n[ERROR] Account details unavailable for password update."));
+            pauseForEnter(scanner);
+            return;
+        }
+        System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+        System.out.println(ConsoleTheme.cyan("  CHANGE ACCOUNT PASSWORD (Enter 0 to Cancel)"));
+        System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+        String currentPass = readPasswordField(scanner, "  Current Password     : ");
+        if ("0".equals(currentPass) || currentPass.isEmpty()) {
+            System.out.println(ConsoleTheme.dim("\nPassword change cancelled."));
+            pauseForEnter(scanner);
+            return;
+        }
+        String newPass = readPasswordField(scanner, "  New Password (min 6) : ");
+        if ("0".equals(newPass)) {
+            System.out.println(ConsoleTheme.dim("\nPassword change cancelled."));
+            pauseForEnter(scanner);
+            return;
+        }
+        String confirmPass = readPasswordField(scanner, "  Confirm New Password : ");
+        if (!newPass.equals(confirmPass)) {
+            System.out.println(ConsoleTheme.red("\n[ERROR] New passwords do not match."));
+            pauseForEnter(scanner);
+            return;
+        }
+        try {
+            boolean updated = authService.changePassword(user, currentPass, newPass);
+            if (updated) {
+                System.out.println(ConsoleTheme.success("\n[SUCCESS] Password updated securely with PBKDF2!"));
+            } else {
+                System.out.println(ConsoleTheme.red("\n[ERROR] Could not update password."));
+            }
+        } catch (IllegalArgumentException e) {
+            System.out.println(ConsoleTheme.red("\n[ERROR] " + e.getMessage()));
+        } catch (SQLException e) {
+            System.out.println(ConsoleTheme.red("\n[ERROR] Database error updating password: " + e.getMessage()));
+        }
+        pauseForEnter(scanner);
     }
 
     private void editStudentProfileDetails(Scanner scanner, Student student, User user) {
@@ -2879,6 +3260,7 @@ public class Main {
      * Displays available job drives and allows immediate selection to inspect eligibility and apply.
      */
     public void viewAvailableJobsFlow(Scanner scanner, Student student) {
+        clearConsole();
         viewAvailableJobs();
         System.out.println();
         System.out.print(ConsoleTheme.prompt("Enter Job ID to evaluate [A for Demo Job #1, 0 to Back]: "));
@@ -2902,6 +3284,7 @@ public class Main {
                 jobId = Integer.parseInt(input);
             } catch (NumberFormatException e) {
                 System.out.println(ConsoleTheme.red("[ERROR] Invalid Job ID. Must be numeric."));
+                pauseForEnter(scanner);
                 return;
             }
         }
@@ -2910,26 +3293,34 @@ public class Main {
             Job job = jobDAO.findById(jobId);
             if (job == null) {
                 System.out.println(ConsoleTheme.red("[ERROR] Job with ID " + jobId + " not found."));
+                pauseForEnter(scanner);
                 return;
             }
             showEligibilityAndSkillAnalysisForJob(scanner, student, job);
         } catch (SQLException e) {
             System.out.println(ConsoleTheme.red("[ERROR] Database error retrieving job: " + e.getMessage()));
+            pauseForEnter(scanner);
         }
     }
 
     private void viewAvailableJobs() {
-        System.out.println(ConsoleTheme.header("\n--- AVAILABLE RECRUITMENT DRIVES ---"));
+        System.out.println(ConsoleTheme.border("================================================================"));
+        System.out.println(ConsoleTheme.header("                 AVAILABLE RECRUITMENT DRIVES"));
+        System.out.println(ConsoleTheme.border("================================================================"));
         try {
             // Demonstrates lambda sorting (highest CTC first)
             List<Job> jobs = recruitmentService.getJobsSortedByCtc();
             long totalDrives = recruitmentService.countOpenJobs();
             List<String> hiringCompanies = recruitmentService.getDistinctHiringCompanies();
 
-            System.out.println(ConsoleTheme.dim("Active Drives: " + totalDrives + " | Hiring Companies: " + String.join(", ", hiringCompanies)));
+            String headerMeta = "Active Drives: " + totalDrives
+                    + (hiringCompanies.isEmpty() ? "" : " | Partners: " + String.join(", ", hiringCompanies));
+            for (String line : wrapText(headerMeta, 60)) {
+                System.out.println(ConsoleTheme.dim("  " + line));
+            }
             System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
             if (jobs.isEmpty()) {
-                System.out.println(ConsoleTheme.warn("No open job positions available at this moment."));
+                System.out.println(ConsoleTheme.warn("  No open job positions available at this moment."));
                 return;
             }
 
@@ -2944,10 +3335,11 @@ public class Main {
                 String ctc = j.getCtcLpa() != null ? String.format(Locale.US, "%.2f", j.getCtcLpa()) : "0.00";
                 String loc = j.getLocation() != null ? j.getLocation() : "Campus";
                 if (loc.length() > 4) loc = loc.substring(0, 3) + ".";
-                System.out.printf("%-2d | %-16s | %-24s | %-5s | %-4s%n",
-                        j.getId(), title, company, ctc, loc);
+                System.out.printf("%-2d | %-16s | %-24s | %s | %-4s%n",
+                        j.getId(), title, company, ConsoleTheme.green(String.format("%-5s", ctc)), loc);
             }
             System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+            System.out.println(ConsoleTheme.dim("  Tip: Enter Job ID (or 'A' for #1) to inspect & apply."));
         } catch (SQLException e) {
             System.out.println(ConsoleTheme.error("[ERROR] Failed to load jobs: " + e.getMessage()));
         }
@@ -3074,27 +3466,50 @@ public class Main {
     }
 
     private void viewStudentApplications(Student student) {
-        System.out.println(ConsoleTheme.header("\n--- MY APPLICATION HISTORY ---"));
+        System.out.println(ConsoleTheme.border("================================================================"));
+        System.out.println(ConsoleTheme.header("                    MY APPLICATION HISTORY"));
+        System.out.println(ConsoleTheme.border("================================================================"));
         try {
             List<Application> apps = recruitmentService.getStudentApplications(student.getId());
             if (apps.isEmpty()) {
-                System.out.println(ConsoleTheme.warn("You have not applied for any campus jobs yet."));
+                System.out.println(ConsoleTheme.warn("  You have not applied for any campus jobs yet."));
+                System.out.println(ConsoleTheme.dim("  Tip: Use Option [1] to browse drives or [3] to apply."));
+                System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
                 return;
             }
 
-            System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
             System.out.printf("%-6s | %-22s | %-16s | %-11s%n",
                     "App ID", "Job Title", "Company", "Status");
             System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+            long shortlisted = 0;
+            long selected = 0;
+            long rejected = 0;
             for (Application a : apps) {
                 String title = a.getJobTitle() != null ? a.getJobTitle() : "N/A";
                 if (title.length() > 22) title = title.substring(0, 19) + "...";
                 String comp = a.getCompanyName() != null ? a.getCompanyName() : "N/A";
                 if (comp.length() > 16) comp = comp.substring(0, 13) + "...";
                 String st = a.getStatus() != null ? a.getStatus().name() : "N/A";
-                System.out.printf("%-6d | %-22s | %-16s | %-11s%n",
-                        a.getId(), title, comp, st);
+                String paddedStatus = String.format("%-11s", st);
+                String coloredStatus;
+                if (a.getStatus() == ApplicationStatus.SHORTLISTED) {
+                    shortlisted++;
+                    coloredStatus = ConsoleTheme.green(paddedStatus);
+                } else if (a.getStatus() == ApplicationStatus.SELECTED) {
+                    selected++;
+                    coloredStatus = ConsoleTheme.green(paddedStatus);
+                } else if (a.getStatus() == ApplicationStatus.REJECTED) {
+                    rejected++;
+                    coloredStatus = ConsoleTheme.red(paddedStatus);
+                } else {
+                    coloredStatus = ConsoleTheme.cyan(paddedStatus);
+                }
+                System.out.printf("%-6d | %-22s | %-16s | %s%n",
+                        a.getId(), title, comp, coloredStatus);
             }
+            System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+            System.out.printf("  Total: %-3d | Shortlisted: %-3d | Selected: %-3d | Rejected: %-3d%n",
+                    apps.size(), shortlisted, selected, rejected);
             System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
         } catch (SQLException e) {
             System.out.println(ConsoleTheme.error("[ERROR] Failed to load application history: " + e.getMessage()));
@@ -3118,6 +3533,7 @@ public class Main {
         long totalDrives = 0;
         long totalApplicants = 0;
         long shortlistedCount = 0;
+        int openEvents = 0;
         try {
             if (recruitmentService != null) {
                 totalDrives = recruitmentService.countOpenJobs();
@@ -3127,24 +3543,29 @@ public class Main {
                     shortlistedCount = apps.stream().filter(a -> a.getStatus() == ApplicationStatus.SHORTLISTED).count();
                 }
             }
+            if (eventService != null) {
+                openEvents = eventService.getOpenEvents().size();
+            }
         } catch (Exception ignored) {}
-        System.out.printf("  Officer : %-16s | ID: %-12s | TPO Admin%n", officerName, officerId);
-        System.out.printf("  Drives  : %-2d Open  | Applicants: %-2d  | Shortlisted: %-2d%n",
-                totalDrives, totalApplicants, shortlistedCount);
-        System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+        printCardTopBottom("cyan");
+        printCardRow(String.format("Officer : %-15s | ID: %-12s | TPO Admin", officerName, officerId), "cyan", "text");
+        printCardRow(String.format("Drives  : %-2d Open | Apps: %-3d | Shortlisted: %-3d", totalDrives, totalApplicants, shortlistedCount), "cyan", "text");
+        printCardRow(String.format("Events  : %-2d Open | Session: ACTIVE", openEvents), "cyan", "green");
+        printCardTopBottom("cyan");
         System.out.println();
-        System.out.println(ConsoleTheme.cyan("  +----------------------------------------------------------+"));
-        System.out.println(ConsoleTheme.cyan("  |") + ConsoleTheme.text("                   ADMINISTRATIVE TOOLS                   ") + ConsoleTheme.cyan("|"));
-        System.out.println(ConsoleTheme.cyan("  +----------------------------------------------------------+"));
+        printCardTopBottom("cyan");
+        System.out.println(ConsoleTheme.cyan("  |") + ConsoleTheme.header("                   ADMINISTRATIVE TOOLS                   ") + ConsoleTheme.cyan("|"));
+        printCardTopBottom("cyan");
         System.out.println();
-        System.out.println(ConsoleTheme.text("    [1] Create & Publish New Job Opening"));
-        System.out.println(ConsoleTheme.text("    [2] Manage Student Applications (Shortlist / Reject)"));
-        System.out.println(ConsoleTheme.text("    [3] Export Placement Audit Ledger (CSV File)"));
-        System.out.println(ConsoleTheme.text("    [4] Presentation Visibility & Demo Controls"));
-        System.out.println(ConsoleTheme.text("    [5] My Profile (Account & Officer Details)"));
-        System.out.println(ConsoleTheme.text("    [6] Manage Company Events & Workshops"));
+        printMenuOption("1", "Create & Publish New Job Opening", null, "label");
+        printMenuOption("2", "Manage Student Applications (Shortlist / Reject)", null, "label");
+        printMenuOption("3", "Export Placement Audit Ledger (CSV File)", null, "label");
+        printMenuOption("4", "Presentation Visibility & Demo Controls", null, "label");
+        printMenuOption("5", "My Profile (Account & Officer Details)", "[P]", "cyan");
+        printMenuOption("6", "Manage Company Events & Workshops", "[E]", "green");
+        printMenuOption("7", "Back to Campus Gateway (Stay Signed In)", "[B]", "dim");
         System.out.println();
-        System.out.println(ConsoleTheme.text("    [0] Sign Out"));
+        printMenuOption("0", "Sign Out", "[S]", "warn");
         System.out.println();
         System.out.println(ConsoleTheme.border("================================================================"));
     }
@@ -3156,38 +3577,61 @@ public class Main {
      * @param officer authenticated Placement Officer User account
      */
     public void placementOfficerPortal(Scanner scanner, User officer) {
+        if (officer != null) {
+            setSignedInSession(officer, null);
+        }
+        String portalNotice = null;
         boolean inPortal = true;
         while (inPortal) {
+            clearConsole();
             renderOfficerDashboardHeader(officer);
+            if (portalNotice != null && !portalNotice.isBlank()) {
+                System.out.println(portalNotice);
+                portalNotice = null;
+            }
             System.out.print(ConsoleTheme.prompt("Enter your choice: "));
             if (!scanner.hasNextLine()) {
                 break;
             }
-            String choice = scanner.nextLine().trim();
-            if (System.console() == null) {
-                System.out.println(choice);
-            }
+            String choice = readConsoleLine(scanner).trim();
             System.out.println(ConsoleTheme.border("================================================================"));
 
             switch (choice.toUpperCase(Locale.ROOT)) {
                 case "1" -> showCreateJobDrive(scanner, officer);
                 case "2" -> showApplicationRecords(scanner, officer);
-                case "3" -> exportApplicationsToCsvFlow(officer);
+                case "3" -> {
+                    clearConsole();
+                    exportApplicationsToCsvFlow(officer);
+                    pauseForEnter(scanner);
+                }
                 case "4" -> showPresentationControls(scanner);
-                case "5", "P", "PROFILE" -> showOfficerProfilePage(scanner, officer);
+                case "5", "P", "PROFILE" -> {
+                    showOfficerProfilePage(scanner, officer);
+                    if (officer != null && !isSignedIn()) {
+                        inPortal = false;
+                    }
+                }
                 case "6", "E", "EVENTS" -> manageCompanyEventsWorkflow(scanner, officer);
-                case "0" -> {
+                case "7", "B", "GATEWAY" -> {
+                    String who = safeValue(officer != null ? officer.getUsername() : "Officer");
+                    if (who.length() > 24) who = who.substring(0, 21) + "...";
+                    gatewayNotice = ConsoleTheme.cyan("  [SESSION] Active: " + who + " (Signed In)");
+                    inPortal = false;
+                }
+                case "0", "S", "SIGNOUT", "LOGOUT" -> {
+                    signOut();
+                    gatewayNotice = ConsoleTheme.success("  [SUCCESS] Signed out from Placement Officer Portal.");
                     System.out.println("\nSigning out from Placement Officer Portal...");
                     inPortal = false;
                 }
-                default -> System.out.println("[WARN] Invalid option. Please try again.");
+                default -> portalNotice = ConsoleTheme.warn("[WARN] Invalid option. Please try again.");
             }
         }
     }
 
     /**
      * Displays a consolidated single-page Profile View for the logged-in Placement Officer
-     * and allows updating their official email directly without leaving the portal.
+     * and allows updating email, changing password, or signing out.
      */
     public void showOfficerProfilePage(Scanner scanner, User officer) {
         if (officer == null) {
@@ -3221,10 +3665,12 @@ public class Main {
             printProfileField("Official Email", email);
             printProfileField("Account Role", roleName);
             printProfileField("Member Since", joinedOn);
+            printProfileField("Session Status", isSignedIn() ? "ACTIVE (Signed In)" : "PORTAL SESSION");
             System.out.println();
 
             int companiesCount = 0;
             long openDrives = 0;
+            int openEvents = 0;
             int totalApps = 0;
             long shortlistedCount = 0;
             long selectedCount = 0;
@@ -3239,33 +3685,45 @@ public class Main {
                     shortlistedCount = apps.stream().filter(a -> a.getStatus() == ApplicationStatus.SHORTLISTED).count();
                     selectedCount = apps.stream().filter(a -> a.getStatus() == ApplicationStatus.SELECTED).count();
                 }
+                if (eventService != null) {
+                    openEvents = eventService.getOpenEvents().size();
+                }
             } catch (Exception ignored) {}
 
             System.out.println(ConsoleTheme.cyan("  CAMPUS RECRUITMENT OVERVIEW"));
-            System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
-            System.out.printf("  Partner Companies : %-3d | Open Drives : %-3d%n", companiesCount, openDrives);
-            System.out.printf("  Total Applicants  : %-3d | Shortlisted : %-3d | Selected: %-3d%n",
-                    totalApps, shortlistedCount, selectedCount);
+            printCardTopBottom("cyan");
+            printCardRow(String.format("Companies : %-3d | Open Drives : %-3d | Open Events: %-3d",
+                    companiesCount, openDrives, openEvents), "cyan", "text");
+            printCardRow(String.format("Applicants: %-3d | Shortlisted : %-3d | Selected   : %-3d",
+                    totalApps, shortlistedCount, selectedCount), "cyan", "green");
+            printCardTopBottom("cyan");
 
             System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
-            System.out.println(ConsoleTheme.text("    [1] Update Official Email"));
-            System.out.println(ConsoleTheme.text("    [0] Back to Officer Dashboard"));
+            printMenuOption("1", "Update Official Email", null, "label");
+            printMenuOption("2", "Change Account Password", null, "cyan");
+            printMenuOption("3", "Sign Out", "[S]", "warn");
+            printMenuOption("0", "Back", null, "dim");
             System.out.println(ConsoleTheme.border("================================================================"));
 
             System.out.print(ConsoleTheme.prompt("Enter your choice: "));
             if (!scanner.hasNextLine()) {
                 return;
             }
-            String choice = scanner.nextLine().trim();
-            if (System.console() == null) {
-                System.out.println(choice);
-            }
+            String choice = readConsoleLine(scanner).trim();
             if ("1".equals(choice)) {
                 editOfficerEmail(scanner, currentOfficer);
+            } else if ("2".equals(choice)) {
+                changePasswordFlow(scanner, currentOfficer);
+            } else if ("3".equals(choice) || "S".equalsIgnoreCase(choice) || "SIGNOUT".equalsIgnoreCase(choice)) {
+                signOut();
+                gatewayNotice = ConsoleTheme.success("  [SUCCESS] Signed out from Placement Officer Portal.");
+                System.out.println(ConsoleTheme.success("\n[SUCCESS] Signed out successfully."));
+                pauseForEnter(scanner);
+                return;
             } else if ("0".equals(choice) || choice.isEmpty()) {
                 return;
             } else {
-                System.out.println(ConsoleTheme.warn("[WARN] Invalid option. Enter 1 to Update Email or 0 to Back."));
+                System.out.println(ConsoleTheme.warn("[WARN] Invalid option. Enter 1-3 or 0 to Back."));
                 pauseForEnter(scanner);
             }
         }
@@ -3302,22 +3760,30 @@ public class Main {
     }
 
     private void showPresentationControls(Scanner scanner) {
-        clearConsole();
-        System.out.println(ConsoleTheme.border("================================================================"));
-        System.out.println(ConsoleTheme.header("              NEXTSTEP | PLACEMENT OFFICER PORTAL"));
-        System.out.println(ConsoleTheme.header("             PRESENTATION VISIBILITY & DEMO CONTROLS"));
-        System.out.println(ConsoleTheme.border("================================================================"));
-        System.out.println("  1. Toggle Student Registration Option (Current: " + (PresentationConfig.isStudentRegistrationVisible() ? "VISIBLE" : "HIDDEN") + ")");
-        System.out.println("  2. Toggle Officer CSV Export Option   (Current: " + (PresentationConfig.isOfficerCsvExportVisible() ? "VISIBLE" : "HIDDEN") + ")");
-        System.out.println("  3. Reset All Options to Default (VISIBLE)");
-        System.out.println("  0. Back to Officer Dashboard");
-        System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
-        int c = readInt(scanner, "Enter your choice: ");
-        switch (c) {
-            case 1 -> PresentationConfig.setStudentRegistrationVisible(!PresentationConfig.isStudentRegistrationVisible());
-            case 2 -> PresentationConfig.setOfficerCsvExportVisible(!PresentationConfig.isOfficerCsvExportVisible());
-            case 3 -> PresentationConfig.resetDefaults();
-            default -> {}
+        while (true) {
+            clearConsole();
+            System.out.println(ConsoleTheme.border("================================================================"));
+            System.out.println(ConsoleTheme.header("              NEXTSTEP | PLACEMENT OFFICER PORTAL"));
+            System.out.println(ConsoleTheme.header("             PRESENTATION VISIBILITY & DEMO CONTROLS"));
+            System.out.println(ConsoleTheme.border("================================================================"));
+            System.out.println("  [1] Student Registration Option (Current: " + (PresentationConfig.isStudentRegistrationVisible() ? "VISIBLE" : "HIDDEN") + ")");
+            System.out.println("  [2] Officer CSV Export Option   (Current: " + (PresentationConfig.isOfficerCsvExportVisible() ? "VISIBLE" : "HIDDEN") + ")");
+            System.out.println("  [3] Reset All Options to Default (VISIBLE)");
+            System.out.println("  [0] Back to Officer Dashboard");
+            System.out.println(ConsoleTheme.divider("----------------------------------------------------------------"));
+            int c = readInt(scanner, "Enter your choice: ");
+            switch (c) {
+                case 1 -> PresentationConfig.setStudentRegistrationVisible(!PresentationConfig.isStudentRegistrationVisible());
+                case 2 -> PresentationConfig.setOfficerCsvExportVisible(!PresentationConfig.isOfficerCsvExportVisible());
+                case 3 -> PresentationConfig.resetDefaults();
+                case 0 -> {
+                    return;
+                }
+                default -> {
+                    System.out.println(ConsoleTheme.warn("[WARN] Invalid option. Enter 1-3 or 0 to Back."));
+                    pauseForEnter(scanner);
+                }
+            }
         }
     }
 

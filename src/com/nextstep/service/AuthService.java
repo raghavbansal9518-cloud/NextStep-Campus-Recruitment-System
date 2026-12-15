@@ -405,4 +405,25 @@ public class AuthService {
 
         return null; // Invalid password
     }
+
+    /**
+     * Changes the password for an authenticated user after verifying their current password.
+     */
+    public boolean changePassword(User user, String currentPassword, String newPassword) throws SQLException {
+        if (user == null || ValidationUtil.isNullOrBlank(user.getUsername())) {
+            throw new IllegalArgumentException("User account is invalid.");
+        }
+        if (ValidationUtil.isNullOrBlank(currentPassword) || !verifyPassword(currentPassword, user.getPasswordHash())) {
+            throw new IllegalArgumentException("Current password is incorrect.");
+        }
+        if (!ValidationUtil.isValidPassword(newPassword)) {
+            throw new IllegalArgumentException("New password must be at least 6 characters.");
+        }
+        String newHash = hashPassword(newPassword);
+        boolean updated = userDAO.updatePassword(user.getUsername(), newHash);
+        if (updated) {
+            user.setPasswordHash(newHash);
+        }
+        return updated;
+    }
 }

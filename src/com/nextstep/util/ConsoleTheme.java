@@ -29,6 +29,7 @@ public final class ConsoleTheme {
     private static java.io.PrintStream originalSystemOut = null;
 
     public static final String RESET = "\u001B[0m";
+    public static final String BOLD  = "\u001B[1m";
 
     // 24-bit TrueColour Foreground Codes (38;2;R;G;B)
     public static final String CYAN_RGB   = "\u001B[38;2;111;201;255m"; // #6FC9FF Sky Blue / Cyan
@@ -326,8 +327,24 @@ public final class ConsoleTheme {
         return cyan(divider);
     }
 
+    public static String bold(String text) {
+        return ansiEnabled ? BOLD + text + RESET : text;
+    }
+
     public static String header(String text) {
-        return cyan(text);
+        return ansiEnabled ? BOLD + CYAN_RGB + text + RESET : text;
+    }
+
+    /**
+     * Renders a compact ASCII progress bar for terminal dashboards (e.g. [######----]).
+     */
+    public static String progressBar(long count, long total, int width) {
+        int safeWidth = Math.max(4, width);
+        if (total <= 0 || count <= 0) {
+            return "[" + "-".repeat(safeWidth) + "]";
+        }
+        int filled = (int) Math.min(safeWidth, Math.round(((double) count / total) * safeWidth));
+        return "[" + "#".repeat(filled) + "-".repeat(safeWidth - filled) + "]";
     }
 
     public static String prompt(String prompt) {
