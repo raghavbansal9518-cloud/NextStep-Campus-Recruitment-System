@@ -11,28 +11,10 @@ public class Result<T> {
         this.message = message;
     }
 
-    public static <T> Result<T> success(T data) {
-        return new Result<>(true, data, null);
-    }
+    public static <T> Result<T> success(T data) { return new Result<>(true, data, null); }
+    public static <T> Result<T> failure(String message) { return new Result<>(false, null, message); }
 
-    public static <T> Result<T> failure(String message) {
-        return new Result<>(false, null, message);
-    }
-
-    public boolean isSuccess() {
-        return success;
-    }
-
-    public T getData() {
-        return data;
-    }
-
-    public String getMessage() {
-        return message;
-    }
-
-    @Override
-    public String toString() {
-        return success ? "Result[Success: " + data + "]" : "Result[Failure: " + message + "]";
-    }
+    public boolean isSuccess() { return success; }
+    public T getData() { return data; }
+    public String getMessage() { return message; }
 }
